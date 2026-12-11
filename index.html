@@ -1,0 +1,1172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Chunks VR</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;color:white;font-family:Arial,sans-serif}
+canvas{display:block}
+#hud{position:fixed;top:12px;left:12px;z-index:5;background:#101820d9;padding:12px 15px;border-radius:12px;font-size:14px;line-height:1.65;min-width:170px;pointer-events:none}
+#hud strong{color:#91ffad;font-size:19px}
+#message{position:fixed;top:15px;left:50%;transform:translateX(-50%);z-index:6;background:#101820dd;padding:10px 16px;border-radius:10px;text-align:center;display:none}
+#help{position:fixed;bottom:12px;left:12px;z-index:5;background:#101820cc;padding:10px;border-radius:10px;font-size:12px;pointer-events:none}
+#menu{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;background:linear-gradient(#07131bdc,#07131bf2);padding:15px}
+.panel{width:min(94vw,460px);max-height:94vh;overflow:auto;background:#192d3b;border:1px solid #567080;border-radius:20px;padding:25px;text-align:center;box-shadow:0 15px 60px #000a}
+h1{font-size:42px;color:#9cffb5;margin:0 0 5px}
+p{color:#c5d5df;line-height:1.5}
+button,select{border:0;border-radius:10px;padding:13px 17px;margin:5px;font-size:15px;font-weight:bold;background:#83eda1;color:#102019;cursor:pointer}
+button.secondary{background:#344f60;color:white}
+button:active{transform:scale(.98)}
+select{background:#e7f2ed;color:#102019}
+#notice{color:#ffe49a;min-height:22px}
+#vrButton{position:fixed;z-index:8;right:12px;top:12px;background:#83eda1;color:#102019}
+#touchControls{display:none;position:fixed;inset:0;z-index:7;pointer-events:none}
+#joystick{position:absolute;left:20px;bottom:25px;width:125px;height:125px;border-radius:50%;background:#ffffff22;border:2px solid #ffffff77;pointer-events:auto;touch-action:none}
+#stick{position:absolute;left:35px;top:35px;width:52px;height:52px;border-radius:50%;background:#b9ffd0bb;border:2px solid white;pointer-events:none}
+.touchButton{position:absolute;right:22px;width:67px;height:67px;border-radius:50%;background:#ffffff33;border:2px solid #ffffffaa;color:white;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:bold;pointer-events:auto;touch-action:none}
+#jumpButton{bottom:35px}
+#runButton{bottom:115px}
+#useButton{bottom:195px}
+@media(pointer:coarse){#touchControls{display:block}#help{display:none}}
+</style>
+</head>
+<body>
+
+<div id="hud">
+<strong>CHUNKS 🦍</strong><br>
+Mode: <span id="modeText">Menu</span><br>
+Role: <span id="roleText">Survivor</span><br>
+Time: <span id="timeText">--:--</span><br>
+Players: <span id="playerText">1</span><br>
+FPS: <span id="fpsText">0</span><br>
+<span id="revealText"></span>
+</div>
+
+<div id="message"></div>
+
+<div id="help">
+WASD move · Mouse look · Space jump · Shift run<br>
+E use portal · Click game to capture mouse · Esc unlock
+</div>
+
+<button id="vrButton">ENTER VR</button>
+
+<div id="touchControls">
+<div id="joystick"><div id="stick"></div></div>
+<div class="touchButton" id="jumpButton">JUMP</div>
+<div class="touchButton" id="runButton">RUN</div>
+<div class="touchButton" id="useButton">USE</div>
+</div>
+
+<div id="menu">
+<div class="panel">
+<h1 id="menuTitle">CHUNKS</h1>
+<p>Explore the island, test the arena, or play Be the Monster.</p>
+<p><b>Choose your game mode</b></p>
+<button id="freeButton">FREE MODE</button>
+<br>
+<button id="monsterButton">BE THE MONSTER</button>
+<p>Match length</p>
+<select id="duration">
+<option value="5">5 minutes</option>
+<option value="10" selected>10 minutes</option>
+<option value="15">15 minutes</option>
+<option value="20">20 minutes</option>
+</select>
+<p id="notice">In Monster Mode, tagging another player swaps the monster role. Locations are revealed every 90 seconds.</p>
+<button class="secondary" id="controlsButton">CONTROLS</button>
+<p id="extra"></p>
+</div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from "three";
+
+/* -------------------- BASIC SETUP -------------------- */
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x91c5d9);
+scene.fog = new THREE.Fog(0x91c5d9, 170, 620);
+
+const camera = new THREE.PerspectiveCamera(
+  75,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  1200
+);
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  powerPreference: "high-performance"
+});
+
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xdaf0ff, 0x42533c, 1.8));
+
+const sunlight = new THREE.DirectionalLight(0xffedcf, 2.2);
+sunlight.position.set(-100, 150, 80);
+sunlight.castShadow = true;
+sunlight.shadow.mapSize.set(1536, 1536);
+sunlight.shadow.camera.left = -230;
+sunlight.shadow.camera.right = 230;
+sunlight.shadow.camera.top = 230;
+sunlight.shadow.camera.bottom = -230;
+scene.add(sunlight);
+
+const makeMat = (color, roughness = 0.9) =>
+  new THREE.MeshStandardMaterial({ color, roughness });
+
+const grassMat = makeMat(0x47794b);
+const roadMat = makeMat(0x30383d);
+const concreteMat = makeMat(0x858b8c);
+const darkMat = makeMat(0x3d464b);
+const sandMat = makeMat(0xc9b98d);
+const oceanMat = new THREE.MeshStandardMaterial({
+  color: 0x12678e,
+  roughness: 0.3,
+  metalness: 0.12
+});
+
+const island = new THREE.Group();
+const arena = new THREE.Group();
+scene.add(island, arena);
+
+const islandColliders = [];
+
+function addBox(parent, x, y, z, w, h, d, material, collision = false) {
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(w, h, d),
+    material
+  );
+
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+
+  if (collision && parent === island) {
+    islandColliders.push({ x, z, w, d });
+  }
+
+  return mesh;
+}
+
+function addCylinder(parent, x, y, z, radius, height, material) {
+  const mesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius, radius, height, 9),
+    material
+  );
+
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+/* -------------------- ISLAND AND OCEAN -------------------- */
+
+const ocean = new THREE.Mesh(
+  new THREE.PlaneGeometry(1400, 1400),
+  oceanMat
+);
+ocean.rotation.x = -Math.PI / 2;
+ocean.position.y = -2;
+scene.add(ocean);
+
+const land = new THREE.Mesh(
+  new THREE.CylinderGeometry(200, 207, 8, 80),
+  grassMat
+);
+land.position.y = -4;
+land.receiveShadow = true;
+island.add(land);
+
+const beach = new THREE.Mesh(
+  new THREE.RingGeometry(200, 212, 80),
+  sandMat
+);
+beach.rotation.x = -Math.PI / 2;
+beach.position.y = 0.04;
+island.add(beach);
+
+/* -------------------- ROADS -------------------- */
+
+addBox(island, 0, 0.06, 0, 17, 0.12, 360, roadMat);
+addBox(island, 0, 0.07, 0, 360, 0.12, 17, roadMat);
+
+const lineMat = makeMat(0xe9dfad);
+
+for (let i = -160; i <= 160; i += 20) {
+  addBox(island, i, 0.15, 9, 0.22, 0.04, 2, lineMat);
+  addBox(island, 9, 0.15, i, 2, 0.04, 0.22, lineMat);
+}
+
+/* -------------------- BUILDINGS -------------------- */
+
+function makeBuilding(x, z, w, h, d, color) {
+  const group = new THREE.Group();
+  island.add(group);
+
+  addBox(
+    group,
+    x, h / 2, z,
+    w, h, d,
+    makeMat(color),
+    true
+  );
+
+  addBox(
+    group,
+    x, h + 0.3, z,
+    w + 0.6, 0.6, d + 0.6,
+    darkMat
+  );
+
+  const windowMat = new THREE.MeshStandardMaterial({
+    color: 0xa8d8e5,
+    emissive: 0x203b49,
+    roughness: 0.35
+  });
+
+  for (let side of [-1, 1]) {
+    for (let yy = 2.5; yy < h - 1; yy += 3) {
+      for (let xx = -w / 2 + 2; xx < w / 2 - 1; xx += 4) {
+        const win = new THREE.Mesh(
+          new THREE.BoxGeometry(1.4, 1.25, 0.12),
+          windowMat
+        );
+
+        win.position.set(
+          x + xx,
+          yy,
+          z + side * (d / 2 + 0.07)
+        );
+
+        group.add(win);
+      }
+    }
+  }
+
+  return group;
+}
+
+makeBuilding(-48, 0, 34, 16, 28, 0x7c8281);
+makeBuilding(48, -40, 29, 13, 25, 0xa09b8c);
+makeBuilding(48, 42, 31, 11, 25, 0x898f8c);
+makeBuilding(-65, 65, 25, 10, 22, 0xb0a58e);
+makeBuilding(75, 85, 35, 14, 28, 0x798184);
+makeBuilding(-105, -48, 27, 12, 24, 0x858b8c);
+
+/* -------------------- PRISON COMPLEX -------------------- */
+
+const prison = new THREE.Group();
+island.add(prison);
+
+addBox(prison, 0, 7, -85, 88, 14, 60, makeMat(0x737a7c), true);
+addBox(prison, 0, 15, -85, 92, 2, 64, darkMat);
+
+for (let x = -35; x <= 35; x += 14) {
+  addBox(prison, x, 4, -52, 2, 8, 2, makeMat(0x515b60), true);
+}
+
+for (let x = -35; x <= 35; x += 10) {
+  addBox(prison, x, 10, -53, 3, 2, 0.3, makeMat(0x263d49));
+}
+
+for (let x of [-48, 48]) {
+  for (let z of [-119, -51]) {
+    addBox(prison, x, 7, z, 9, 14, 9, makeMat(0x777e80), true);
+    addBox(prison, x, 15, z, 11, 1, 11, darkMat);
+  }
+}
+
+/* -------------------- TREES -------------------- */
+
+const trunkMat = makeMat(0x60452e);
+const leafMat = makeMat(0x285c39);
+
+for (let i = 0; i < 90; i++) {
+  const angle = Math.random() * Math.PI * 2;
+  const radius = 105 + Math.random() * 82;
+  const x = Math.cos(angle) * radius;
+  const z = Math.sin(angle) * radius;
+
+  if (Math.abs(x) < 17 || Math.abs(z) < 17) continue;
+  if (Math.abs(z + 85) < 42 && Math.abs(x) < 55) continue;
+
+  addCylinder(island, x, 2, z, 0.7, 4, trunkMat);
+
+  const leaves = new THREE.Mesh(
+    new THREE.ConeGeometry(3.5 + Math.random() * 2, 9, 7),
+    leafMat
+  );
+
+  leaves.position.set(x, 7, z);
+  leaves.castShadow = true;
+  island.add(leaves);
+}
+
+/* -------------------- POOL TEST AREA -------------------- */
+
+addBox(island, 90, 0.2, -5, 30, 0.5, 26, concreteMat, true);
+
+const poolWater = new THREE.Mesh(
+  new THREE.PlaneGeometry(23, 19),
+  new THREE.MeshStandardMaterial({
+    color: 0x258bb1,
+    transparent: true,
+    opacity: 0.78,
+    roughness: 0.2
+  })
+);
+
+poolWater.rotation.x = -Math.PI / 2;
+poolWater.position.set(90, 1, -5);
+island.add(poolWater);
+
+for (const x of [76, 104]) {
+  addBox(island, x, 0.8, -5, 1, 1.2, 24, concreteMat, true);
+}
+
+for (const z of [-17, 7]) {
+  addBox(island, 90, 0.8, z, 28, 1.2, 1, concreteMat, true);
+}
+
+/* -------------------- TEST ARENA -------------------- */
+
+const arenaFloor = new THREE.Mesh(
+  new THREE.PlaneGeometry(110, 110),
+  grassMat
+);
+arenaFloor.rotation.x = -Math.PI / 2;
+arenaFloor.position.y = -0.05;
+arena.add(arenaFloor);
+
+for (let i = 0; i < 10; i++) {
+  const x = (i % 5) * 17 - 34;
+  const z = Math.floor(i / 5) * 22 - 10;
+
+  addBox(
+    arena,
+    x, 1.2, z,
+    8, 2.4, 8,
+    makeMat(0x879397)
+  );
+}
+
+for (let x = -45; x <= 45; x += 15) {
+  addBox(arena, x, 3, -48, 2, 6, 2, darkMat);
+  addBox(arena, x, 3, 48, 2, 6, 2, darkMat);
+}
+
+/* -------------------- PORTALS -------------------- */
+
+const portalMaterial = new THREE.MeshBasicMaterial({ color: 0x64ffb0 });
+
+const islandPortal = new THREE.Mesh(
+  new THREE.TorusGeometry(4.5, 0.35, 12, 40),
+  portalMaterial
+);
+islandPortal.position.set(0, 4, 25);
+island.add(islandPortal);
+
+const arenaPortal = new THREE.Mesh(
+  new THREE.TorusGeometry(4.5, 0.35, 12, 40),
+  portalMaterial
+);
+arenaPortal.position.set(0, 4, 25);
+arena.add(arenaPortal);
+
+addBox(island, 0, 0.2, 25, 11, 0.4, 2, darkMat);
+addBox(arena, 0, 0.2, 25, 11, 0.4, 2, darkMat);
+
+arena.visible = false;
+
+/* -------------------- PLAYER MODEL -------------------- */
+
+function createAvatar(color) {
+  const avatar = new THREE.Group();
+  const bodyMat = makeMat(color);
+  const headMat = makeMat(color);
+  const limbMat = makeMat(color);
+  const handMat = makeMat(color);
+  const faceMat = new THREE.MeshStandardMaterial({
+    color: 0x252b2e,
+    roughness: 0.7
+  });
+
+  const body = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.55, 0.7, 4, 10),
+    bodyMat
+  );
+  body.position.y = 1.25;
+  body.castShadow = true;
+  avatar.add(body);
+
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.47, 16, 12),
+    headMat
+  );
+  head.position.set(0, 2.15, -0.08);
+  head.castShadow = true;
+  avatar.add(head);
+
+  for (const x of [-0.17, 0.17]) {
+    const eye = new THREE.Mesh(
+      new THREE.SphereGeometry(0.065, 8, 8),
+      faceMat
+    );
+    eye.position.set(x, 2.2, -0.49);
+    avatar.add(eye);
+  }
+
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.17, 0.8, 4, 8),
+      limbMat
+    );
+    arm.position.set(side * 0.78, 1.1, -0.02);
+    arm.rotation.z = side * -0.45;
+    arm.castShadow = true;
+    avatar.add(arm);
+
+    const hand = new THREE.Mesh(
+      new THREE.SphereGeometry(0.23, 10, 8),
+      handMat
+    );
+    hand.position.set(side * 1.03, 0.52, -0.05);
+    hand.castShadow = true;
+    avatar.add(hand);
+
+    const leg = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.17, 0.25, 3, 7),
+      limbMat
+    );
+    leg.position.set(side * 0.28, 0.3, 0.02);
+    avatar.add(leg);
+  }
+
+  avatar.userData.colorParts = [bodyMat, headMat, limbMat, handMat];
+  return avatar;
+}
+
+function recolorAvatar(avatar, color) {
+  for (const material of avatar.userData.colorParts) {
+    material.color.set(color);
+  }
+}
+
+const player = new THREE.Group();
+const playerAvatar = createAvatar(0x50b96d);
+player.add(playerAvatar);
+scene.add(player);
+
+player.position.set(0, 0, 5);
+
+/* -------------------- GAME STATE -------------------- */
+
+const keys = {};
+const bots = [];
+
+let started = false;
+let mode = "free";
+let role = "survivor";
+let onIsland = true;
+let yaw = 0;
+let pitch = 0;
+let verticalSpeed = 0;
+let grounded = true;
+let jumpQueued = false;
+let remaining = 600;
+let revealCountdown = 90;
+let revealUntil = 0;
+let tagCooldown = 0;
+let lastFrame = performance.now();
+let fpsFrames = 0;
+let fpsTimer = 0;
+let mouseLocked = false;
+
+function setRole(newRole) {
+  role = newRole;
+
+  document.getElementById("roleText").textContent =
+    role === "monster" ? "MONSTER" : "Survivor";
+
+  recolorAvatar(
+    playerAvatar,
+    role === "monster" ? 0xc84742 : 0x50b96d
+  );
+}
+
+/* -------------------- BOT MODELS -------------------- */
+
+function makeBot(x, z) {
+  const group = new THREE.Group();
+  const avatar = createAvatar(0x4b9ed8);
+  group.add(avatar);
+  group.position.set(x, 0, z);
+  group.scale.setScalar(0.85);
+  scene.add(group);
+
+  const marker = new THREE.Mesh(
+    new THREE.RingGeometry(0.9, 1.2, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xffe66b,
+      side: THREE.DoubleSide
+    })
+  );
+
+  marker.rotation.x = -Math.PI / 2;
+  marker.position.y = 0.08;
+  marker.visible = false;
+  group.add(marker);
+
+  bots.push({
+    group,
+    avatar,
+    marker,
+    monster: false,
+    speed: 3.2 + Math.random() * 1.4,
+    turn: Math.random() * Math.PI * 2
+  });
+}
+
+for (let i = 0; i < 8; i++) {
+  const angle = (i / 8) * Math.PI * 2;
+  const radius = 32 + Math.random() * 14;
+  makeBot(Math.cos(angle) * radius, Math.sin(angle) * radius);
+}
+
+function updateBotColors() {
+  for (const bot of bots) {
+    recolorAvatar(
+      bot.avatar,
+      bot.monster ? 0xc84742 : 0x4b9ed8
+    );
+  }
+}
+
+function resetBots() {
+  bots.forEach((bot, i) => {
+    const angle = (i / bots.length) * Math.PI * 2;
+    const radius = 32 + Math.random() * 15;
+
+    bot.group.position.set(
+      Math.cos(angle) * radius,
+      0,
+      Math.sin(angle) * radius
+    );
+
+    bot.monster = false;
+    bot.group.visible = mode === "monster";
+    bot.marker.visible = false;
+  });
+
+  updateBotColors();
+}
+
+/* -------------------- MENU AND MATCHES -------------------- */
+
+const menu = document.getElementById("menu");
+const notice = document.getElementById("notice");
+const message = document.getElementById("message");
+
+function showMessage(text, seconds = 2.5) {
+  message.textContent = text;
+  message.style.display = "block";
+
+  window.clearTimeout(showMessage.timeout);
+  showMessage.timeout = window.setTimeout(() => {
+    message.style.display = "none";
+  }, seconds * 1000);
+}
+
+function startGame(selectedMode) {
+  mode = selectedMode;
+  started = true;
+  onIsland = true;
+
+  island.visible = true;
+  arena.visible = false;
+
+  player.position.set(0, 0, 5);
+  yaw = 0;
+  pitch = 0;
+  verticalSpeed = 0;
+
+  remaining = Number(document.getElementById("duration").value) * 60;
+  revealCountdown = 90;
+  revealUntil = 0;
+  tagCooldown = 0;
+
+  setRole(mode === "monster" ? "monster" : "survivor");
+  resetBots();
+
+  document.getElementById("modeText").textContent =
+    mode === "monster" ? "Be the Monster" : "Free Mode";
+
+  document.getElementById("timeText").textContent =
+    mode === "monster" ? formatTime(remaining) : "--:--";
+
+  document.getElementById("revealText").textContent = "";
+  document.getElementById("playerText").textContent =
+    mode === "monster" ? String(bots.length + 1) : "1";
+
+  menu.style.display = "none";
+  notice.textContent = "";
+
+  if (window.matchMedia("(pointer:fine)").matches) {
+    renderer.domElement.requestPointerLock?.();
+  }
+}
+
+function formatTime(seconds) {
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+function endMatch() {
+  started = false;
+  document.exitPointerLock?.();
+
+  document.getElementById("menuTitle").textContent = "MATCH OVER";
+  notice.textContent = "The match has ended. Choose a mode to play again.";
+  menu.style.display = "flex";
+}
+
+document.getElementById("freeButton").addEventListener("click", () => {
+  document.getElementById("menuTitle").textContent = "CHUNKS";
+  startGame("free");
+});
+
+document.getElementById("monsterButton").addEventListener("click", () => {
+  document.getElementById("menuTitle").textContent = "CHUNKS";
+  startGame("monster");
+});
+
+document.getElementById("controlsButton").addEventListener("click", () => {
+  document.getElementById("extra").textContent =
+    "Computer: WASD to move, mouse to look, Space to jump, Shift to run, E at a portal. Phone: use the joystick and buttons. VR: use the controller thumbsticks where supported.";
+});
+
+document.getElementById("useButton").addEventListener("pointerdown", e => {
+  e.preventDefault();
+  usePortal();
+});
+
+/* -------------------- PORTALS -------------------- */
+
+function usePortal() {
+  if (!started) return;
+
+  const distance = Math.hypot(
+    player.position.x,
+    player.position.z - 25
+  );
+
+  if (distance > 8) {
+    showMessage("Move closer to the glowing portal.");
+    return;
+  }
+
+  onIsland = !onIsland;
+  island.visible = onIsland;
+  arena.visible = !onIsland;
+
+  if (onIsland) {
+    player.position.set(0, 0, 5);
+    showMessage("Welcome back to the island!");
+  } else {
+    player.position.set(0, 0, -12);
+    showMessage("Test Arena");
+  }
+}
+
+/* -------------------- COLLISION -------------------- */
+
+function blocked(x, z) {
+  if (onIsland && Math.hypot(x, z) > 195) {
+    return true;
+  }
+
+  if (!onIsland && (Math.abs(x) > 51 || Math.abs(z) > 51)) {
+    return true;
+  }
+
+  if (onIsland) {
+    for (const box of islandColliders) {
+      const insideX = Math.abs(x - box.x) < box.w / 2 + 0.7;
+      const insideZ = Math.abs(z - box.z) < box.d / 2 + 0.7;
+
+      if (insideX && insideZ) return true;
+    }
+  }
+
+  return false;
+}
+
+/* -------------------- KEYBOARD AND MOUSE -------------------- */
+
+document.addEventListener("keydown", event => {
+  keys[event.code] = true;
+
+  if (event.code === "Space") {
+    jumpQueued = true;
+    event.preventDefault();
+  }
+
+  if (event.code === "KeyE" && !event.repeat) {
+    usePortal();
+  }
+});
+
+document.addEventListener("keyup", event => {
+  keys[event.code] = false;
+});
+
+renderer.domElement.addEventListener("click", () => {
+  if (started && window.matchMedia("(pointer:fine)").matches && !mouseLocked) {
+    renderer.domElement.requestPointerLock?.();
+  }
+});
+
+document.addEventListener("pointerlockchange", () => {
+  mouseLocked = document.pointerLockElement === renderer.domElement;
+});
+
+document.addEventListener("mousemove", event => {
+  if (!mouseLocked || !started) return;
+
+  yaw -= event.movementX * 0.0022;
+  pitch -= event.movementY * 0.0017;
+  pitch = THREE.MathUtils.clamp(pitch, -0.55, 0.45);
+});
+
+/* -------------------- PHONE JOYSTICK -------------------- */
+
+const joystick = document.getElementById("joystick");
+const stick = document.getElementById("stick");
+
+let joystickPointer = null;
+let stickX = 0;
+let stickY = 0;
+let runningTouch = false;
+let lookPointer = null;
+let lastLookX = 0;
+let lastLookY = 0;
+
+function resetJoystick() {
+  stickX = 0;
+  stickY = 0;
+  stick.style.transform = "translate(0px,0px)";
+}
+
+joystick.addEventListener("pointerdown", event => {
+  event.preventDefault();
+  joystickPointer = event.pointerId;
+  joystick.setPointerCapture(event.pointerId);
+  moveJoystick(event);
+});
+
+joystick.addEventListener("pointermove", event => {
+  if (event.pointerId === joystickPointer) moveJoystick(event);
+});
+
+joystick.addEventListener("pointerup", event => {
+  if (event.pointerId === joystickPointer) {
+    joystickPointer = null;
+    resetJoystick();
+  }
+});
+
+joystick.addEventListener("pointercancel", () => {
+  joystickPointer = null;
+  resetJoystick();
+});
+
+function moveJoystick(event) {
+  const rect = joystick.getBoundingClientRect();
+  const centerX = rect.left + rect.width / 2;
+  const centerY = rect.top + rect.height / 2;
+
+  let dx = event.clientX - centerX;
+  let dy = event.clientY - centerY;
+
+  const max = 43;
+  const length = Math.hypot(dx, dy);
+
+  if (length > max) {
+    dx = dx / length * max;
+    dy = dy / length * max;
+  }
+
+  stickX = dx / max;
+  stickY = dy / max;
+  stick.style.transform = `translate(${dx}px,${dy}px)`;
+}
+
+document.getElementById("jumpButton").addEventListener("pointerdown", event => {
+  event.preventDefault();
+  jumpQueued = true;
+});
+
+document.getElementById("runButton").addEventListener("pointerdown", event => {
+  event.preventDefault();
+  runningTouch = true;
+});
+
+document.getElementById("runButton").addEventListener("pointerup", () => {
+  runningTouch = false;
+});
+
+document.getElementById("runButton").addEventListener("pointercancel", () => {
+  runningTouch = false;
+});
+
+renderer.domElement.addEventListener("pointerdown", event => {
+  if (event.pointerType !== "touch" || !started) return;
+
+  lookPointer = event.pointerId;
+  lastLookX = event.clientX;
+  lastLookY = event.clientY;
+});
+
+renderer.domElement.addEventListener("pointermove", event => {
+  if (event.pointerId !== lookPointer) return;
+
+  const dx = event.clientX - lastLookX;
+  const dy = event.clientY - lastLookY;
+
+  yaw -= dx * 0.005;
+  pitch -= dy * 0.003;
+  pitch = THREE.MathUtils.clamp(pitch, -0.55, 0.45);
+
+  lastLookX = event.clientX;
+  lastLookY = event.clientY;
+});
+
+renderer.domElement.addEventListener("pointerup", event => {
+  if (event.pointerId === lookPointer) lookPointer = null;
+});
+
+renderer.domElement.addEventListener("pointercancel", () => {
+  lookPointer = null;
+});
+
+/* -------------------- VR ENTRY AND CONTROLLER INPUT -------------------- */
+
+let vrMessage = "";
+
+document.getElementById("vrButton").addEventListener("click", async () => {
+  try {
+    if (!navigator.xr) {
+      notice.textContent = "WebXR is not available in this browser. Try a supported VR browser on your headset.";
+      return;
+    }
+
+    const supported = await navigator.xr.isSessionSupported("immersive-vr");
+
+    if (!supported) {
+      notice.textContent = "This browser does not support immersive VR.";
+      return;
+    }
+
+    const session = await navigator.xr.requestSession("immersive-vr", {
+      optionalFeatures: ["local-floor", "bounded-floor"]
+    });
+
+    await renderer.xr.setSession(session);
+    vrMessage = "VR session started.";
+    showMessage(vrMessage);
+  } catch (error) {
+    notice.textContent = "VR could not start: " + error.message;
+  }
+});
+
+let vrMoveX = 0;
+let vrMoveY = 0;
+let vrTurn = 0;
+let vrJump = false;
+
+function readVRControllers(dt) {
+  vrMoveX = 0;
+  vrMoveY = 0;
+  vrTurn = 0;
+  vrJump = false;
+
+  const session = renderer.xr.getSession();
+  if (!session) return;
+
+  for (const source of session.inputSources) {
+    if (!source.gamepad) continue;
+
+    const axes = source.gamepad.axes;
+    const axisOffset = axes.length >= 4 ? 2 : 0;
+
+    if (source.handedness === "left") {
+      vrMoveX = axes[axisOffset] || 0;
+      vrMoveY = axes[axisOffset + 1] || 0;
+    }
+
+    if (source.handedness === "right") {
+      vrTurn = axes[axisOffset] || 0;
+    }
+
+    const buttons = source.gamepad.buttons;
+    if (buttons[0]?.pressed || buttons[1]?.pressed) {
+      vrJump = true;
+    }
+  }
+
+  yaw -= vrTurn * dt * 2;
+}
+
+/* -------------------- TAGGING AND ROLE SWAPS -------------------- */
+
+function swapWithBot(bot) {
+  if (tagCooldown > 0) return;
+
+  if (role === "monster" && !bot.monster) {
+    setRole("survivor");
+    bot.monster = true;
+  } else if (role === "survivor" && bot.monster) {
+    setRole("monster");
+    bot.monster = false;
+  } else {
+    return;
+  }
+
+  tagCooldown = 1.5;
+  updateBotColors();
+  showMessage("TAG! The monster role has changed!");
+}
+
+/* -------------------- MOVEMENT AND GAME UPDATE -------------------- */
+
+function updatePlayer(dt) {
+  let moveX = 0;
+  let moveForward = 0;
+
+  if (keys.KeyW) moveForward += 1;
+  if (keys.KeyS) moveForward -= 1;
+  if (keys.KeyD) moveX += 1;
+  if (keys.KeyA) moveX -= 1;
+
+  moveX += stickX;
+  moveForward -= stickY;
+
+  if (renderer.xr.isPresenting) {
+    readVRControllers(dt);
+    moveX += vrMoveX;
+    moveForward -= vrMoveY;
+    if (vrJump) jumpQueued = true;
+  }
+
+  const forward = new THREE.Vector3(
+    -Math.sin(yaw), 0, -Math.cos(yaw)
+  );
+
+  const right = new THREE.Vector3(
+    Math.cos(yaw), 0, -Math.sin(yaw)
+  );
+
+  const movement = new THREE.Vector3();
+  movement.addScaledVector(forward, moveForward);
+  movement.addScaledVector(right, moveX);
+
+  if (movement.lengthSq() > 1) movement.normalize();
+
+  const running = keys.ShiftLeft || keys.ShiftRight || runningTouch;
+  const speed = running ? 10 : 6.8;
+
+  const nextX = player.position.x + movement.x * speed * dt;
+  const nextZ = player.position.z + movement.z * speed * dt;
+
+  if (!blocked(nextX, player.position.z)) {
+    player.position.x = nextX;
+  }
+
+  if (!blocked(player.position.x, nextZ)) {
+    player.position.z = nextZ;
+  }
+
+  if (jumpQueued && grounded) {
+    verticalSpeed = 7.2;
+    grounded = false;
+  }
+
+  jumpQueued = false;
+
+  verticalSpeed -= 19 * dt;
+  player.position.y += verticalSpeed * dt;
+
+  if (player.position.y <= 0) {
+    player.position.y = 0;
+    verticalSpeed = 0;
+    grounded = true;
+  }
+
+  player.rotation.y = yaw;
+
+  if (renderer.xr.isPresenting) {
+    camera.position.set(
+      player.position.x,
+      player.position.y + 1.5,
+      player.position.z
+    );
+    camera.rotation.set(0, yaw, 0);
+  } else {
+    const cameraOffset = new THREE.Vector3(
+      Math.sin(yaw) * 8,
+      4.2 + pitch * 3,
+      Math.cos(yaw) * 8
+    );
+
+    camera.position.copy(player.position).add(cameraOffset);
+
+    camera.lookAt(
+      player.position.x,
+      player.position.y + 1.5,
+      player.position.z
+    );
+  }
+}
+
+function updateBots(dt) {
+  for (const bot of bots) {
+    if (!bot.group.visible) continue;
+
+    const dx = player.position.x - bot.group.position.x;
+    const dz = player.position.z - bot.group.position.z;
+    const distance = Math.hypot(dx, dz);
+
+    let direction = new THREE.Vector3();
+
+    if (mode === "monster" && role === "monster" && !bot.monster) {
+      direction.set(-dx, 0, -dz);
+    } else if (mode === "monster" && bot.monster && role === "survivor") {
+      direction.set(dx, 0, dz);
+    } else {
+      bot.turn += dt * 0.35;
+      direction.set(Math.sin(bot.turn), 0, Math.cos(bot.turn));
+    }
+
+    if (direction.lengthSq() > 0) direction.normalize();
+
+    const botSpeed = bot.monster ? bot.speed * 1.2 : bot.speed;
+
+    bot.group.position.addScaledVector(direction, botSpeed * dt);
+
+    bot.group.position.x = THREE.MathUtils.clamp(
+      bot.group.position.x, -185, 185
+    );
+
+    bot.group.position.z = THREE.MathUtils.clamp(
+      bot.group.position.z, -185, 185
+    );
+
+    bot.group.rotation.y = Math.atan2(direction.x, direction.z);
+
+    if (mode === "monster" && distance < 2.2) {
+      swapWithBot(bot);
+    }
+
+    bot.marker.visible =
+      mode === "monster" && performance.now() < revealUntil;
+  }
+}
+
+function updateMatch(dt) {
+  if (mode !== "monster") return;
+
+  remaining -= dt;
+  revealCountdown -= dt;
+
+  if (revealCountdown <= 0) {
+    revealCountdown = 90;
+    revealUntil = performance.now() + 4000;
+
+    document.getElementById("revealText").textContent =
+      "LOCATION REVEAL!";
+
+    showMessage("PLAYER LOCATIONS REVEALED!", 4);
+
+    window.setTimeout(() => {
+      if (performance.now() >= revealUntil) {
+        document.getElementById("revealText").textContent = "";
+      }
+    }, 4100);
+  }
+
+  document.getElementById("timeText").textContent =
+    formatTime(Math.max(remaining, 0));
+
+  if (remaining <= 0) {
+    endMatch();
+  }
+}
+
+function update(dt) {
+  if (!started) return;
+
+  tagCooldown = Math.max(0, tagCooldown - dt);
+
+  updatePlayer(dt);
+  updateBots(dt);
+  updateMatch(dt);
+
+  document.getElementById("playerText").textContent =
+    mode === "monster" ? String(bots.length + 1) : "1";
+}
+
+/* -------------------- ANIMATION -------------------- */
+
+let fpsCount = 0;
+let fpsClock = 0;
+let previousTime = performance.now();
+
+renderer.setAnimationLoop(now => {
+  const dt = Math.min((now - previousTime) / 1000, 0.04);
+  previousTime = now;
+
+  update(dt);
+
+  fpsCount++;
+
+  if (now - fpsClock > 1000) {
+    document.getElementById("fpsText").textContent = String(fpsCount);
+    fpsCount = 0;
+    fpsClock = now;
+  }
+
+  renderer.render(scene, camera);
+});
+
+/* -------------------- RESIZE -------------------- */
+
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+</script>
+</body>
+</html>
