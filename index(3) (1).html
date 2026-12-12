@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#09141b">
+<title>CHUNKS VR — Island Test Build</title>
+<style>
+  :root{--cyan:#75f5ed;--lime:#c7ff70;--panel:rgba(7,17,24,.94);--line:rgba(117,245,237,.42)}
+  *{box-sizing:border-box} html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#061018;color:#eaf8f7;font-family:Arial,Helvetica,sans-serif;touch-action:none}
+  canvas{display:block;width:100%;height:100%}
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:5}
+  #brand{position:absolute;left:16px;top:13px;font-weight:900;letter-spacing:3px;font-size:14px;color:var(--cyan);text-shadow:0 2px 8px #000}
+  #status{position:absolute;right:16px;top:13px;padding:8px 11px;border:1px solid var(--line);background:rgba(0,0,0,.48);border-radius:8px;font-size:12px;max-width:58vw;text-align:right}
+  #hint{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);padding:10px 14px;background:rgba(0,0,0,.65);border:1px solid var(--line);border-radius:9px;font-size:13px;text-align:center;max-width:90vw}
+  #computerPanel{display:none;position:fixed;z-index:20;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,94vw);max-height:86vh;overflow:auto;padding:18px;background:var(--panel);border:1px solid var(--cyan);border-radius:13px;box-shadow:0 0 32px rgba(0,0,0,.8);touch-action:auto}
+  #computerPanel h2{margin:0 0 7px;color:var(--cyan);letter-spacing:2px;font-size:20px}#computerPanel p{color:#b7c9ca;font-size:13px;line-height:1.45}
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:13px 0}
+  button{font:700 13px Arial;cursor:pointer;border:1px solid var(--line);background:#12303a;color:#eaffff;padding:12px;border-radius:8px;touch-action:manipulation}
+  button:active{transform:scale(.98)}button.primary{background:#baff6d;color:#11200c;border-color:#d7ff9a}button.close{background:#381d25;border-color:#a65b70}
+  input{width:100%;padding:12px;border-radius:7px;border:1px solid #52747a;background:#061116;color:white;font-size:16px;margin:5px 0 9px;touch-action:auto}
+  #netMessage{font-size:12px;color:#b6e5e2;min-height:30px;white-space:pre-wrap}
+  #mobilePad{position:fixed;z-index:8;bottom:12px;left:12px;display:none;gap:5px;pointer-events:auto}
+  #mobilePad button{width:48px;height:48px;padding:0;background:rgba(4,20,27,.75);font-size:18px}
+  #mobileActions{position:fixed;z-index:8;bottom:12px;right:12px;display:none;gap:7px;pointer-events:auto;flex-direction:column}
+  #mobileActions button{padding:13px 15px;background:rgba(4,20,27,.8)}
+  #help{font-size:12px;color:#9ab5b9;margin-top:10px;line-height:1.5}
+  #crosshair{position:fixed;z-index:4;left:50%;top:50%;width:5px;height:5px;border-radius:50%;background:#d9ffff;box-shadow:0 0 5px #69ffff;transform:translate(-50%,-50%);pointer-events:none}
+  @media (pointer:coarse){#mobilePad,#mobileActions{display:flex}#hint{bottom:135px}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"}}
+</script>
+<script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+</head>
+<body>
+<div id="hud">
+  <div id="brand">CHUNKS VR <span style="color:#e8f7f5;font-weight:400;letter-spacing:1px">/ ISLAND TEST BUILD</span></div>
+  <div id="status">LOADING WORLD…</div>
+  <div id="hint">You spawned in. Walk to the COMPUTER or turn around and step onto a TELEPORT PAD.</div>
+</div>
+<div id="crosshair"></div>
+<div id="computerPanel">
+  <h2>CHUNKS // ISLAND TERMINAL</h2>
+  <p>Choose a destination. For online play, one friend hosts a room and the others enter that room code. Only share the code with people you know.</p>
+  <div class="actions">
+    <button class="primary" id="goFree">FREE ROAM</button>
+    <button id="goMonster">BE THE MONSTER</button>
+    <button id="goTest">TEST CHAMBER</button>
+    <button id="hostRoom">HOST FRIEND ROOM</button>
+  </div>
+  <label for="roomCode" style="font-size:12px;color:#a8c8ca">ROOM CODE</label>
+  <input id="roomCode" autocomplete="off" autocapitalize="characters" maxlength="30" placeholder="Paste your friend's room code">
+  <div class="actions"><button class="primary" id="joinRoom">JOIN ROOM</button><button id="copyRoom">COPY MY ROOM CODE</button></div>
+  <div id="netMessage">Offline mode is ready. Room-code multiplayer uses a peer connection and requires internet access.</div>
+  <div id="help">Desktop: WASD move · Mouse look · E interact · Esc unlock mouse<br>Quest: left stick move · right stick snap-turn · point controller and trigger to use the computer/pads · Enter VR starts immersion.</div>
+  <div class="actions" style="grid-template-columns:1fr"><button class="close" id="closeComputer">CLOSE TERMINAL</button></div>
+</div>
+<div id="mobilePad"><button data-move="forward">▲</button><button data-move="left">◀</button><button data-move="back">▼</button><button data-move="right">▶</button></div>
+<div id="mobileActions"><button id="mobileUse">USE / E</button><button id="mobileTerminal">COMPUTER</button></div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+const $ = (id)=>document.getElementById(id);
+const statusEl=$('status'), hintEl=$('hint'), panel=$('computerPanel'), netMessage=$('netMessage');
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x8cb7c1);
+scene.fog=new THREE.FogExp2(0x9bbdc0,0.0032);
+const camera=new THREE.PerspectiveCamera(74,innerWidth/innerHeight,.08,700);
+const cameraRig=new THREE.Group(); cameraRig.add(camera); scene.add(cameraRig);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5)); renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled=true; renderer.xr.setReferenceSpaceType('local-floor');
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.05;
+document.body.appendChild(renderer.domElement);
+const vrButton=VRButton.createButton(renderer,{optionalFeatures:['local-floor','bounded-floor','hand-tracking','dom-overlay'],domOverlay:{root:document.body}});
+vrButton.style.position='fixed';vrButton.style.zIndex='30';vrButton.style.bottom='18px';vrButton.style.left='50%';vrButton.style.transform='translateX(-50%)';vrButton.style.width='132px';vrButton.style.padding='12px';vrButton.style.borderRadius='9px';vrButton.style.border='1px solid #75f5ed';vrButton.style.background='#102b34';vrButton.style.color='white';vrButton.style.fontWeight='bold';document.body.appendChild(vrButton);
+scene.add(new THREE.HemisphereLight(0xdaf5ff,0x52634d,1.75));
+const sun=new THREE.DirectionalLight(0xffe7c2,2.3);sun.position.set(-70,110,55);scene.add(sun);
+const fill=new THREE.DirectionalLight(0x8ddfff,.7);fill.position.set(80,35,-90);scene.add(fill);
+
+const groups={lobby:new THREE.Group(),island:new THREE.Group(),test:new THREE.Group()};
+Object.values(groups).forEach(g=>scene.add(g));
+const colliders={lobby:[],island:[],test:[]};
+let activeWorld='lobby',mode='lobby',selectedPad=null;
+const player={pos:new THREE.Vector3(0,0,0),yaw:0,vel:new THREE.Vector3(),role:'runner',name:'Player'};
+let desktopYaw=0,desktopPitch=-.18,pointerLocked=false,lastTime=performance.now(),elapsed=0;
+const keys={},touchMove={forward:false,back:false,left:false,right:false};
+let localPeerId='offline-player',peer=null,isHost=false,hostConn=null,connections=new Map(),remotePlayers=new Map(),remoteMeshes=new Map();
+let monsterId=null,netMode='offline',networkTimer=0,tagCooldown=0;
+const raycaster=new THREE.Raycaster();
+const computerTargets=[],padTargets=[];
+const avatarGroup=new THREE.Group();scene.add(avatarGroup);
+const remoteGroup=new THREE.Group();scene.add(remoteGroup);
+const bots=[];
+
+function mat(color,roughness=.82,metalness=0){return new THREE.MeshStandardMaterial({color,roughness,metalness});}
+function box(parent,x,y,z,sx,sy,sz,material,collide=false,world=activeWorld){const m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),material);m.position.set(x,y,z);m.castShadow=false;m.receiveShadow=true;parent.add(m);if(collide)colliders[world].push({minX:x-sx/2,maxX:x+sx/2,minZ:z-sz/2,maxZ:z+sz/2});return m;}
+function ground(parent,x,z,w,d,color,world){const m=new THREE.Mesh(new THREE.PlaneGeometry(w,d),mat(color));m.rotation.x=-Math.PI/2;m.position.set(x,.005,z);parent.add(m);return m;}
+function addWall(parent,x,y,z,w,h,d,color,world,collide=true){return box(parent,x,y,z,w,h,d,mat(color),collide,world);}
+function makeTextTexture(lines,width=512,height=256){const c=document.createElement('canvas');c.width=width;c.height=height;const ctx=c.getContext('2d');ctx.fillStyle='#07161e';ctx.fillRect(0,0,width,height);ctx.strokeStyle='#75f5ed';ctx.lineWidth=8;ctx.strokeRect(8,8,width-16,height-16);ctx.fillStyle='#75f5ed';ctx.font='bold 34px Arial';ctx.textAlign='center';lines.forEach((t,i)=>ctx.fillText(t,width/2,80+i*54));const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;return tex;}
+function makeMonitor(parent,x,y,z,world){const stand=box(parent,x,y-.6,z,.28,1.2,.28,mat(0x38464b),false,world);const screen=new THREE.Mesh(new THREE.BoxGeometry(2.5,1.55,.14),mat(0x14242b,.4,.2));screen.position.set(x,y,z);parent.add(screen);const face=new THREE.Mesh(new THREE.PlaneGeometry(2.34,1.39),new THREE.MeshBasicMaterial({map:makeTextTexture(['CHUNKS VR','TERMINAL','PRESS E / TRIGGER'])}));face.position.set(x,y,z+.077);parent.add(face);computerTargets.push(screen);return screen;}
+function addPortal(parent,x,z,label,color,world,target){const g=new THREE.Group();g.position.set(x,0,z);parent.add(g);const disc=new THREE.Mesh(new THREE.CylinderGeometry(1.6,1.6,.18,32),mat(0x15272b,.5,.25));disc.position.y=.1;g.add(disc);const ring=new THREE.Mesh(new THREE.TorusGeometry(1.25,.12,10,42),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:.65,roughness:.3}));ring.rotation.x=Math.PI/2;ring.position.y=.22;g.add(ring);const ring2=new THREE.Mesh(new THREE.TorusGeometry(.83,.035,8,32),mat(0xbceff0));ring2.rotation.x=Math.PI/2;ring2.position.y=.24;g.add(ring2);const sign=new THREE.Mesh(new THREE.PlaneGeometry(2.8,.55),new THREE.MeshBasicMaterial({map:makeTextTexture([label],512,128),transparent:false}));sign.position.set(0,2.8,0);g.add(sign);const zone={mesh:disc,x,z,target,label,world};padTargets.push(zone);return g;}
+
+// SPAWN LOBBY: computer is in front; the three destination pads are behind the spawn.
+{
+ const g=groups.lobby;ground(g,0,0,34,34,0x263b40,'lobby');
+ box(g,0,-.5,0,34,1,34,mat(0x17282e),false,'lobby');
+ addWall(g,0,4,-17,34,8,1,0x22373d,'lobby');addWall(g,0,4,17,34,8,1,0x22373d,'lobby');addWall(g,-17,4,0,1,8,34,0x22373d,'lobby');addWall(g,17,4,0,1,8,34,0x22373d,'lobby');
+ // bright ceiling strips
+ for(let x=-12;x<=12;x+=6){const light=new THREE.Mesh(new THREE.BoxGeometry(3,.08,.35),new THREE.MeshBasicMaterial({color:0x8cfbf3}));light.position.set(x,7.75,0);g.add(light);}
+ makeMonitor(g,0,2.4,-7,'lobby');
+ box(g,0,1.15,-6.4,3.4,1.15,1.2,mat(0x40535a),true,'lobby');
+ addPortal(g,-5,8,'FREE ROAM',0x5dffe4,'lobby','free');
+ addPortal(g,0,8,'BE THE MONSTER',0xc7ff70,'lobby','monster');
+ addPortal(g,5,8,'TEST CHAMBER',0xffb45f,'lobby','test');
+}
+
+// ORIGINAL COASTAL ISLAND: broad island locations, not a replica of a commercial game map.
+{
+ const g=groups.island;
+ const ocean=new THREE.Mesh(new THREE.PlaneGeometry(700,700),new THREE.MeshStandardMaterial({color:0x16495b,roughness:.35,metalness:.12}));ocean.rotation.x=-Math.PI/2;ocean.position.y=-2.8;g.add(ocean);
+ const beach=new THREE.Mesh(new THREE.CylinderGeometry(112,118,3,64),mat(0xb9a47a));beach.position.y=-1.3;g.add(beach);
+ const land=new THREE.Mesh(new THREE.CylinderGeometry(106,112,3,64),mat(0x59784d));land.position.y=.1;g.add(land);
+ const roadMat=mat(0x303b40),lineMat=mat(0xe7dfbd);
+ // Main cross-island roads and lane dashes
+ box(g,0,.035,0,12,.08,178,roadMat,false,'island');box(g,0,.04,0,178,.08,12,roadMat,false,'island');
+ for(let z=-82;z<85;z+=12)box(g,0,.09,z,.22,.025,5,lineMat,false,'island');
+ for(let x=-82;x<85;x+=12)box(g,.0+x,.09,0,5,.025,.22,lineMat,false,'island');
+ // Central research fortress
+ box(g,0,1,-29,34,2,30,mat(0x68757a),true,'island');
+ for(const x of [-12,0,12]){box(g,x,5,-29,8,8,8,mat(0x7e898c),true,'island');box(g,x,9.2,-29,8,.3,8,mat(0x3b4a50),false,'island');}
+ box(g,0,2,-10,20,4,8,mat(0x53636a),true,'island');
+ // Small town and warehouses
+ const buildings=[[-34,0,14,12,10,11,0x9a8067],[-51,0,22,11,8,10,0x7e8e91],[34,0,20,13,9,12,0x9b8a74],[51,0,27,10,7,9,0x75868a],[-36,0,52,17,8,14,0x697a80],[38,0,53,19,9,14,0x857c69],[-55,0,-48,18,9,14,0x737f7e],[50,0,-50,17,11,15,0x8c8878]];
+ for(const [x,y,z,w,h,d,c] of buildings){box(g,x,h/2,z,w,h,d,mat(c),true,'island');for(let wx=-w/2+1.5;wx<w/2-1;wx+=3)for(let wy=2;wy<h-1;wy+=3){const win=new THREE.Mesh(new THREE.PlaneGeometry(1.1,1.2),new THREE.MeshBasicMaterial({color:0x9ac5c8}));win.position.set(x+wx,wy,z+d/2+.012);g.add(win);}}
+ // Hangars at west side and dock structures east side
+ for(let i=0;i<3;i++){const z=-20+i*17;box(g,-73,3,z,17,6,13,mat(0x66757c),true,'island');box(g,-73,6.2,z,18,.5,14,mat(0x404e54),false,'island');}
+ for(let z=60;z<91;z+=9)box(g,76,.1,z,12,.3,5,mat(0x806c4f),false,'island');
+ box(g,68,.25,77,4,.5,44,mat(0x826e50),false,'island');
+ // Trees around the outskirts
+ for(let i=0;i<55;i++){const a=i*2.399,r=62+(i%7)*4,x=Math.cos(a)*r,z=Math.sin(a)*r;if(Math.abs(x)<25&&Math.abs(z)<25)continue;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.25,.4,2,6),mat(0x57412d));trunk.position.set(x,1,z);g.add(trunk);const crown=new THREE.Mesh(new THREE.IcosahedronGeometry(1.8,1),mat(i%2?0x416747:0x52794a));crown.position.set(x,3,z);g.add(crown);}
+ // Safe spawn area, sign and portal arrival pad
+ const arrival=new THREE.Mesh(new THREE.CylinderGeometry(3,3,.2,24),new THREE.MeshStandardMaterial({color:0x214d50,emissive:0x1aa79b,emissiveIntensity:.35}));arrival.position.set(0,.2,0);g.add(arrival);
+}
+
+// TEST CHAMBER with blocks, a low ramp and a small pool volume.
+{
+ const g=groups.test;ground(g,0,0,64,64,0x4b5156,'test');
+ box(g,0,-.55,0,64,1,64,mat(0x252f35),false,'test');
+ for(let i=0;i<8;i++){const x=-20+(i%4)*12,z=-12+Math.floor(i/4)*24;box(g,x,1.5,z,5,3,5,mat([0x6f7e83,0x8e7969,0x657d6c,0x81768e][i%4]),true,'test');}
+ const ramp=new THREE.Mesh(new THREE.BoxGeometry(8,.6,12),mat(0x89999b));ramp.position.set(15,1.2,-9);ramp.rotation.x=-.23;g.add(ramp);
+ // Visible water surface and a solid safe pool basin.
+ box(g,-13,.55,17,13,1.1,10,mat(0x39464a),true,'test');
+ const water=new THREE.Mesh(new THREE.PlaneGeometry(11.5,8.5),new THREE.MeshStandardMaterial({color:0x227f9b,transparent:true,opacity:.78,roughness:.2,metalness:.15}));water.rotation.x=-Math.PI/2;water.position.set(-13,1.14,17);g.add(water);
+ for(let i=0;i<6;i++){const tor=new THREE.Mesh(new THREE.TorusGeometry(.5+i*.35,.025,6,36),new THREE.MeshBasicMaterial({color:0x9beaff,transparent:true,opacity:.65-i*.07}));tor.rotation.x=-Math.PI/2;tor.position.set(-13,1.18+i*.002,17);g.add(tor);}
+ const board=new THREE.Mesh(new THREE.PlaneGeometry(10,3),new THREE.MeshBasicMaterial({map:makeTextTexture(['TEST CHAMBER','JUMP • COLLISION • WATER']),side:THREE.DoubleSide}));board.position.set(0,5,-27);g.add(board);
+}
+
+function makeAvatar(color=0x92d7ce){const root=new THREE.Group();const body=new THREE.Mesh(new THREE.SphereGeometry(.43,12,10),mat(color));body.position.y=.9;root.add(body);const head=new THREE.Mesh(new THREE.SphereGeometry(.35,14,12),mat(color));head.position.set(0,1.48,-.02);root.add(head);const muzzle=new THREE.Mesh(new THREE.SphereGeometry(.18,10,8),mat(0x263d40));muzzle.position.set(0,1.38,-.31);root.add(muzzle);for(const x of [-.13,.13]){const eye=new THREE.Mesh(new THREE.SphereGeometry(.055,8,8),new THREE.MeshBasicMaterial({color:0xf5ffff}));eye.position.set(x,1.55,-.31);root.add(eye);}for(const side of [-1,1]){const arm=new THREE.Mesh(new THREE.CapsuleGeometry(.12,.6,3,7),mat(color));arm.position.set(side*.48,.86,-.08);arm.rotation.z=side*.35;root.add(arm);const leg=new THREE.Mesh(new THREE.CapsuleGeometry(.13,.36,3,7),mat(color));leg.position.set(side*.2,.26,0);root.add(leg);}return root;}
+const localAvatar=makeAvatar(0x91d5c9);avatarGroup.add(localAvatar);
+function makeBot(i){const a=makeAvatar(0xc2a77a+i*0x050303);groups.island.add(a);const angle=i*2.1;return {mesh:a,pos:new THREE.Vector3(Math.cos(angle)*22,0,Math.sin(angle)*22),phase:i*1.3};}
+for(let i=0;i<5;i++)bots.push(makeBot(i));
+function ensureRemote(id,name){if(remoteMeshes.has(id))return remoteMeshes.get(id);const avatar=makeAvatar(0xb8c2d0);const tag=new THREE.Sprite(new THREE.SpriteMaterial({map:makeTextTexture([String(name||'PLAYER').slice(0,14)],256,96),transparent:false}));tag.scale.set(1.8,.68,1);tag.position.y=2.35;avatar.add(tag);remoteGroup.add(avatar);remoteMeshes.set(id,avatar);return avatar;}
+function setWorld(w){activeWorld=w;Object.entries(groups).forEach(([k,g])=>g.visible=k===w);avatarGroup.visible=w!=='lobby';remoteGroup.visible=w!=='lobby';bots.forEach(b=>b.mesh.visible=w==='island'&&mode==='monster'&&netMode==='offline');player.pos.set(0,0,0);player.vel.set(0,0,0);cameraRig.position.set(0,0,0);desktopYaw=0;desktopPitch=-.18;player.yaw=0;if(w==='island'){player.pos.set(0,0,-4);cameraRig.position.copy(player.pos);}if(w==='test'){player.pos.set(0,0,0);cameraRig.position.copy(player.pos);}updateStatus();}
+function updateStatus(){const label=activeWorld==='lobby'?'LOBBY':activeWorld==='island'?(mode==='monster'?'ISLAND / BE THE MONSTER':'ISLAND / FREE ROAM'):'TEST CHAMBER';statusEl.textContent=label+'  •  '+(netMode==='offline'?'OFFLINE':netMode==='host'?'HOST ROOM':'JOINED ROOM')+(mode==='monster'?'  •  '+(player.role==='monster'?'YOU ARE THE MONSTER':'RUNNER'):'');}
+function openComputer(){panel.style.display='block';}
+function closeComputer(){panel.style.display='none';}
+function distance2D(a,x,z){const dx=a.x-x,dz=a.z-z;return Math.sqrt(dx*dx+dz*dz);}
+function currentHeadPosition(){if(renderer.xr.isPresenting){const p=new THREE.Vector3();camera.getWorldPosition(p);return p;}return new THREE.Vector3(player.pos.x,1.55,player.pos.z);}
+function interact(){if(activeWorld==='lobby'&&distance2D(player.pos,0,-6.5)<3){openComputer();return;}if(activeWorld==='island'&&distance2D(player.pos,0,80)<3){mode='lobby';setWorld('lobby');updateStatus();return;}if(activeWorld==='test'&&distance2D(player.pos,0,-25)<3){mode='lobby';setWorld('lobby');updateStatus();return;}for(const p of padTargets){if(activeWorld===p.world&&distance2D(player.pos,p.x,p.z)<2.2){travel(p.target);return;}}}
+function travel(target){closeComputer();if(target==='free'){mode='free';player.role='runner';setWorld('island');hintEl.textContent='FREE ROAM: explore the island. Find the terminal pad to return to the lobby.';}else if(target==='monster'){mode='monster';player.role='monster';if(netMode==='offline')monsterId='offline-player';if(isHost)monsterId=localPeerId;setWorld('island');hintEl.textContent='BE THE MONSTER: catch the runner bots or your online friends to tag them.';}else if(target==='test'){mode='test';player.role='tester';setWorld('test');hintEl.textContent='TEST CHAMBER: try the blocks, ramp, collisions and water pool.';}if(isHost)broadcastState();if(hostConn)hostConn.send({type:'mode-request',mode:target});updateStatus();}
+
+// Network: room-code peer-to-peer using PeerJS Cloud signalling. This is a prototype network layer.
+function setNetMessage(t){netMessage.textContent=t;}
+function playerPacket(id=localPeerId){return {id,name:player.name,x:player.pos.x,y:player.pos.y,z:player.pos.z,yaw:player.yaw,role:(id===monsterId?'monster':'runner')};}
+function hostStart(){if(!window.Peer){setNetMessage('Network library did not load. Check internet and reload the page.');return;}if(peer){peer.destroy();peer=null;}remotePlayers.clear();connections.clear();isHost=true;netMode='host';localPeerId='chunks-'+Math.random().toString(36).slice(2,8);setNetMessage('Connecting to room service…');try{peer=new window.Peer(localPeerId);}catch(e){setNetMessage('Could not start room: '+e.message);return;}peer.on('open',id=>{localPeerId=id;setNetMessage('ROOM OPEN! Share this code with your friend:\n'+id+'\nKeep this page open while friends join.');updateStatus();});peer.on('connection',conn=>{connections.set(conn.peer,conn);conn.on('data',data=>handleHostData(conn,data));conn.on('close',()=>{connections.delete(conn.peer);remotePlayers.delete(conn.peer);});});peer.on('error',err=>setNetMessage('Room connection error: '+err.type+'. You can still play offline.'));}
+function joinStart(){if(!window.Peer){setNetMessage('Network library did not load. Check internet and reload.');return;}const code=$('roomCode').value.trim();if(!code){setNetMessage('Type the host room code first.');return;}if(peer){peer.destroy();peer=null;}isHost=false;netMode='joining';remotePlayers.clear();localPeerId='guest-'+Math.random().toString(36).slice(2,7);setNetMessage('Connecting to '+code+'…');peer=new window.Peer();peer.on('open',(id)=>{localPeerId=id;hostConn=peer.connect(code,{reliable:true});hostConn.on('open',()=>{netMode='client';hostConn.send({type:'hello',player:playerPacket(localPeerId)});setNetMessage('Connected! You are in the room.');updateStatus();});hostConn.on('data',data=>handleClientData(data));hostConn.on('close',()=>{netMode='offline';setNetMessage('Connection closed. You can keep playing offline.');updateStatus();});});peer.on('error',err=>{netMode='offline';setNetMessage('Could not join: '+err.type+'. Check the code and internet connection.');updateStatus();});}
+function handleHostData(conn,data){if(!data||typeof data!=='object')return;if(data.type==='hello'){const p=data.player||{};remotePlayers.set(conn.peer,{...p,id:conn.peer});conn.send({type:'welcome',mode,world:activeWorld,monsterId,players:[playerPacket(),...remotePlayers.values()]});}else if(data.type==='update'){remotePlayers.set(conn.peer,{...data.player,id:conn.peer});}else if(data.type==='mode-request'){const m=data.mode;if(m==='free'||m==='monster'||m==='test'){applyModeForRoom(m);}}}
+function handleClientData(data){if(!data||typeof data!=='object')return;if(data.type==='welcome'||data.type==='snapshot'){if(data.mode==='monster'||data.mode==='free'||data.mode==='test')applyRoomState(data.mode,data.world,data.monsterId,data.players||[]);}else if(data.type==='state'){applyRoomState(data.mode,data.world,data.monsterId,data.players||[]);}}
+function applyModeForRoom(m){mode=m;if(m==='test'){setWorld('test');player.role='tester';}else{setWorld('island');player.role=m==='monster'?'monster':'runner';}if(m==='monster'&&!monsterId)monsterId=localPeerId;updateStatus();broadcastState();}
+function applyRoomState(m,w,mid,players){mode=m;monsterId=mid;if((w==='island'||w==='test'||w==='lobby')&&activeWorld!==w)setWorld(w);const keep=new Set();for(const p of players){if(p.id===localPeerId){player.role=p.role|| (mid===localPeerId?'monster':'runner');continue;}remotePlayers.set(p.id,p);keep.add(p.id);}for(const id of [...remotePlayers.keys()])if(!keep.has(id))remotePlayers.delete(id);updateStatus();}
+function broadcastState(){if(!isHost)return;const players=[playerPacket(),...remotePlayers.values()];const payload={type:'state',mode,world:activeWorld,monsterId,players};for(const c of connections.values())if(c.open)c.send(payload);}
+function networkUpdate(dt){if(netMode==='client'&&hostConn?.open){networkTimer+=dt;if(networkTimer>.1){networkTimer=0;hostConn.send({type:'update',player:playerPacket(localPeerId)});}}if(isHost){player.role=monsterId===localPeerId?'monster':'runner';networkTimer+=dt;if(networkTimer>.1){networkTimer=0;const ids=[...remotePlayers.keys()];const all=[playerPacket(),...remotePlayers.values()];if(mode==='monster'&&tagCooldown<=0){const m=all.find(p=>p.id===monsterId);if(m){for(const p of all){if(p.id!==m.id&&Math.hypot(p.x-m.x,p.z-m.z)<1.7){monsterId=p.id;tagCooldown=2.5;break;}}}}const state={type:'snapshot',mode,world:activeWorld,monsterId,players:all};for(const c of connections.values())if(c.open)c.send(state);for(const id of ids)if(!remotePlayers.has(id))connections.delete(id);}}}
+
+$('goFree').onclick=()=>travel('free');$('goMonster').onclick=()=>travel('monster');$('goTest').onclick=()=>travel('test');$('hostRoom').onclick=hostStart;$('joinRoom').onclick=joinStart;$('closeComputer').onclick=closeComputer;
+$('copyRoom').onclick=async()=>{try{await navigator.clipboard.writeText(localPeerId);setNetMessage('Copied room code: '+localPeerId);}catch(e){$('roomCode').value=localPeerId;setNetMessage('Your room code is shown in the box. Select and copy it.');}};
+$('mobileTerminal').onclick=openComputer;$('mobileUse').onclick=interact;
+
+// Desktop controls: mouse look + WASD. On Quest, controller thumbsticks move the player rig.
+renderer.domElement.addEventListener('click',()=>{if(!renderer.xr.isPresenting&&!panel.matches(':hover')&&document.pointerLockElement!==renderer.domElement)renderer.domElement.requestPointerLock?.();});
+document.addEventListener('pointerlockchange',()=>pointerLocked=document.pointerLockElement===renderer.domElement);
+document.addEventListener('mousemove',e=>{if(pointerLocked&&!renderer.xr.isPresenting){desktopYaw-=e.movementX*.0023;desktopPitch=Math.max(-.75,Math.min(.35,desktopPitch-e.movementY*.0018));}});
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE')interact();if(e.code==='Escape')closeComputer();});addEventListener('keyup',e=>keys[e.code]=false);
+for(const b of document.querySelectorAll('#mobilePad button')){const k=b.dataset.move;b.addEventListener('pointerdown',e=>{e.preventDefault();touchMove[k]=true;});['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,()=>touchMove[k]=false));}
+
+// Controller rays: point at the physical computer or a teleport pad and pull the trigger.
+const controllers=[];
+for(let i=0;i<2;i++){const c=renderer.xr.getController(i);const rayLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-4)]),new THREE.LineBasicMaterial({color:0x75f5ed,transparent:true,opacity:.7}));c.add(rayLine);c.addEventListener('select',()=>{const rc=new THREE.Raycaster();rc.setFromXRController(c);const hits=rc.intersectObjects(computerTargets.concat(padTargets.map(p=>p.mesh)),true);if(hits.length){let o=hits[0].object;let isComputer=false;while(o){if(computerTargets.includes(o)){isComputer=true;break;}o=o.parent;}if(isComputer)openComputer();else{const pos=new THREE.Vector3();hits[0].object.getWorldPosition(pos);for(const p of padTargets){if(Math.hypot(pos.x-p.x,pos.z-p.z)<3){travel(p.target);break;}}}}else{const p=currentHeadPosition();if(activeWorld==='lobby'&&distance2D(p,0,-6.5)<3)openComputer();}});scene.add(c);controllers.push(c);}
+
+function moveVector(dt){const dir=new THREE.Vector3();if(renderer.xr.isPresenting){const session=renderer.xr.getSession();let sx=0,sy=0,rx=0;for(const src of session?.inputSources||[]){if(src.handedness==='left'&&src.gamepad){const a=src.gamepad.axes;sx=a.length>=4?a[2]:a[0]||0;sy=a.length>=4?a[3]:a[1]||0;}if(src.handedness==='right'&&src.gamepad){const a=src.gamepad.axes;rx=a.length>=4?a[2]:0;}}const xrCam=renderer.xr.getCamera(camera);const q=new THREE.Quaternion();xrCam.getWorldQuaternion(q);const f=new THREE.Vector3(0,0,-1).applyQuaternion(q);f.y=0;f.normalize();const r=new THREE.Vector3(1,0,0).applyQuaternion(q);r.y=0;r.normalize();dir.addScaledVector(f,-sy).addScaledVector(r,sx);if(Math.abs(rx)>.72&&elapsed>0.35){cameraRig.rotation.y-=Math.sign(rx)*Math.PI/6;elapsed=0;}}
+ else{let f=(keys.KeyW||keys.ArrowUp||touchMove.forward?1:0)-(keys.KeyS||keys.ArrowDown||touchMove.back?1:0);let s=(keys.KeyD||keys.ArrowRight||touchMove.right?1:0)-(keys.KeyA||keys.ArrowLeft||touchMove.left?1:0);const fwd=new THREE.Vector3(-Math.sin(desktopYaw),0,-Math.cos(desktopYaw));const right=new THREE.Vector3(Math.cos(desktopYaw),0,-Math.sin(desktopYaw));dir.addScaledVector(fwd,f).addScaledVector(right,s);}
+ if(dir.lengthSq()>1)dir.normalize();return dir;}
+function movePlayer(dt){const speed=renderer.xr.isPresenting?4.1:6.2;const d=moveVector(dt);player.vel.x=THREE.MathUtils.damp(player.vel.x,d.x*speed,12,dt);player.vel.z=THREE.MathUtils.damp(player.vel.z,d.z*speed,12,dt);const next=player.pos.clone().addScaledVector(player.vel,dt);const list=colliders[activeWorld];let blocked=false;for(const c of list){if(next.x>c.minX-.45&&next.x<c.maxX+.45&&next.z>c.minZ-.45&&next.z<c.maxZ+.45){blocked=true;break;}}if(!blocked){player.pos.x=next.x;player.pos.z=next.z;}if(activeWorld==='island'){const r=Math.hypot(player.pos.x,player.pos.z);if(r>99){player.pos.x*=99/r;player.pos.z*=99/r;}}if(activeWorld==='test'){player.pos.x=THREE.MathUtils.clamp(player.pos.x,-29,29);player.pos.z=THREE.MathUtils.clamp(player.pos.z,-29,29);}if(activeWorld==='lobby'){player.pos.x=THREE.MathUtils.clamp(player.pos.x,-15.5,15.5);player.pos.z=THREE.MathUtils.clamp(player.pos.z,-15.5,15.5);}
+ player.yaw=renderer.xr.isPresenting?cameraRig.rotation.y:desktopYaw;cameraRig.position.x=player.pos.x;cameraRig.position.z=player.pos.z;
+ if(!renderer.xr.isPresenting){cameraRig.rotation.y=0;camera.position.set(Math.sin(desktopYaw)*5.8,2.5+desktopPitch*2,Math.cos(desktopYaw)*5.8);const target=new THREE.Vector3(player.pos.x,1.15,player.pos.z);camera.lookAt(target);localAvatar.position.copy(player.pos);localAvatar.rotation.y=desktopYaw;}
+ else{camera.position.set(0,0,0);localAvatar.position.copy(player.pos);localAvatar.rotation.y=player.yaw;}
+}
+function updateBots(dt){if(activeWorld!=='island'||mode!=='monster'||netMode!=='offline')return;for(const b of bots){const away=b.pos.clone().sub(player.pos);if(away.length()<15){away.y=0;away.normalize();b.pos.addScaledVector(away,dt*3.3);}else{b.phase+=dt*.45;b.pos.x+=Math.sin(b.phase)*dt*.5;b.pos.z+=Math.cos(b.phase*.8)*dt*.5;}const r=Math.hypot(b.pos.x,b.pos.z);if(r>86)b.pos.multiplyScalar(86/r);b.mesh.position.copy(b.pos);b.mesh.rotation.y=Math.atan2(player.pos.x-b.pos.x,player.pos.z-b.pos.z);if(player.role==='monster'&&b.pos.distanceTo(player.pos)<1.5){b.pos.set((Math.random()-.5)*50,0,(Math.random()-.5)*50);}}
+}
+function updateRemoteMeshes(){for(const [id,p] of remotePlayers){const a=ensureRemote(id,p.name);a.position.set(p.x||0,p.y||0,p.z||0);a.rotation.y=p.yaw||0;const isM=id===monsterId;a.children[0].material.color.set(isM?0xa5ee62:0xb8c2d0);}for(const [id,a] of remoteMeshes){if(!remotePlayers.has(id)){remoteGroup.remove(a);remoteMeshes.delete(id);}}}
+function updatePadHints(){if(activeWorld==='lobby'){const d=distance2D(player.pos,0,-6.5);if(d<3)hintEl.textContent='COMPUTER: press E or point a VR controller at the screen and pull the trigger.';else hintEl.textContent='Turn around and step onto a glowing pad: FREE ROAM • BE THE MONSTER • TEST CHAMBER.';}else if(activeWorld==='island')hintEl.textContent=mode==='monster'?'BE THE MONSTER: move close to a runner to tag them. Press E near the green return pad.':'FREE ROAM: explore the island. Press E near the glowing return pad to go back.';else hintEl.textContent='TEST CHAMBER: try the blocks and pool. Press E to return to the lobby.';}
+function checkReturnPad(){if(activeWorld==='island'&&Math.hypot(player.pos.x,player.pos.z-80)<2.1&&keys.KeyE){mode='lobby';setWorld('lobby');updateStatus();}if(activeWorld==='test'&&Math.hypot(player.pos.x,player.pos.z+25)<2.2&&keys.KeyE){mode='lobby';setWorld('lobby');updateStatus();}}
+function checkLobbyPads(){if(activeWorld!=='lobby')return;for(const p of padTargets){if(p.world==='lobby'&&distance2D(player.pos,p.x,p.z)<1.15){travel(p.target);break;}}}
+// A visible return marker in island/test spaces.
+function makeReturnMarker(parent,x,z){const r=new THREE.Mesh(new THREE.TorusGeometry(1.4,.1,8,36),new THREE.MeshStandardMaterial({color:0x72fff0,emissive:0x1bd6c8,emissiveIntensity:.8}));r.rotation.x=Math.PI/2;r.position.set(x,.25,z);parent.add(r);const tx=new THREE.Mesh(new THREE.PlaneGeometry(3,.55),new THREE.MeshBasicMaterial({map:makeTextTexture(['RETURN TO LOBBY'],512,128)}));tx.position.set(x,2,z);parent.add(tx);}
+makeReturnMarker(groups.island,0,80);makeReturnMarker(groups.test,0,-25);
+
+function animate(now){const dt=Math.min(.04,(now-lastTime)/1000||.016);lastTime=now;elapsed+=dt;if(tagCooldown>0)tagCooldown-=dt;movePlayer(dt);updateBots(dt);networkUpdate(dt);updateRemoteMeshes();updatePadHints();if(activeWorld==='lobby'&&distance2D(player.pos,0,-6.5)<2.3&&keys.KeyE)openComputer();checkLobbyPads();checkReturnPad();renderer.render(scene,camera);}
+renderer.setAnimationLoop(animate);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+
+// Spawn immediately in the lobby: no title screen, no Start Game menu.
+setWorld('lobby');player.pos.set(0,0,0);cameraRig.position.set(0,0,0);camera.position.set(0,1.65,0);updateStatus();
+if(!('xr' in navigator))setNetMessage('This browser does not expose WebXR. Open this HTTPS page in the Meta Quest Browser to try VR.');
+</script>
+</body>
+</html>
